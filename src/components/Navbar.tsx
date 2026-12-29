@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { Trophy, ShoppingBag, ShieldCheck, User, LogOut, Sparkles, ChevronDown, Key } from 'lucide-react';
 
 export default function Navbar() {
-  const { user, isLoggedIn, isFounder, login, loginAsFounder, logout } = useAuth();
+  const { user, isLoggedIn, isFounder, login, logout } = useAuth();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
@@ -135,18 +135,6 @@ export default function Navbar() {
                       >
                         <LogOut className="w-3.5 h-3.5" /> Sign Out
                       </button>
-
-                      {!isFounder && (
-                        <button
-                          onClick={() => {
-                            loginAsFounder();
-                            setDropdownOpen(false);
-                          }}
-                          className="text-[11px] text-gray-400 hover:text-[#00ff88]"
-                        >
-                          Founder mode
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}
@@ -205,7 +193,7 @@ export default function Navbar() {
                 <input
                   type="email"
                   required
-                  placeholder="gamer@ggloop.io"
+                  placeholder="player@example.com"
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
                   className="w-full rounded-xl bg-black/50 border border-white/10 px-4 py-3 text-white text-sm focus:border-[#00ff88] focus:outline-none"
@@ -233,19 +221,6 @@ export default function Navbar() {
                 Sign In & Claim 500 Welcome Points
               </button>
             </form>
-
-            <div className="pt-4 border-t border-white/10 text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  loginAsFounder();
-                  setShowAuthModal(false);
-                }}
-                className="text-xs text-[#00f0ff] hover:underline font-mono"
-              >
-                Sign in as Founder (Jayson Quindao @djjrip)
-              </button>
-            </div>
           </div>
         </div>
       )}
