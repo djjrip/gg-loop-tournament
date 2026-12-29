@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Setup Node.js
@@ -21,5 +29,3 @@ jobs:
         run: npm run test:trust-ledger
       - name: Build Project
         run: npm run build
-        env:
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD || 'ggloop2026' }}
