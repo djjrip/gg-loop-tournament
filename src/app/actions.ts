@@ -5,13 +5,13 @@ import { revalidatePath } from 'next/cache';
 
 const INITIAL_ROSTER = [
   { name: 'Jayson Quindao', gamertag: 'djjrip', email: 'jquindao1@icloud.com', game: 'Valorant', seed: 1, points: 2500, verified: true },
-  { name: 'Marcus Vance', gamertag: 'Viper_DFW', email: 'marcus.v@ggloop.io', game: 'Valorant', seed: 2, points: 1850, verified: true },
-  { name: 'Kai Sterling', gamertag: 'ApexPhantom', email: 'kai.s@ggloop.io', game: 'Counter-Strike 2', seed: 3, points: 1600, verified: true },
-  { name: 'Elijah Cruz', gamertag: 'KronoZ', email: 'elibear@ggloop.io', game: 'Valorant', seed: 4, points: 1400, verified: true },
-  { name: 'Darren Zhao', gamertag: 'ShadowStep', email: 'zhao.d@ggloop.io', game: 'Street Fighter 6', seed: 5, points: 1250, verified: true },
-  { name: 'Taylor Brooks', gamertag: 'Echo_Byte', email: 'tay.brooks@ggloop.io', game: 'Counter-Strike 2', seed: 6, points: 1100, verified: true },
-  { name: 'Rami Al-Hassan', gamertag: 'Nova_Sniper', email: 'rami@ggloop.io', game: 'Valorant', seed: 7, points: 950, verified: true },
-  { name: 'Jordan Mills', gamertag: 'NeonPulse', email: 'jmills@ggloop.io', game: 'Tekken 8', seed: 8, points: 800, verified: true },
+  { name: 'Marcus Vance', gamertag: 'Viper_DFW', email: 'marcus.v@example.invalid', game: 'Valorant', seed: 2, points: 1850, verified: true },
+  { name: 'Kai Sterling', gamertag: 'ApexPhantom', email: 'kai.s@example.invalid', game: 'Counter-Strike 2', seed: 3, points: 1600, verified: true },
+  { name: 'Elijah Cruz', gamertag: 'KronoZ', email: 'elibear@example.invalid', game: 'Valorant', seed: 4, points: 1400, verified: true },
+  { name: 'Darren Zhao', gamertag: 'ShadowStep', email: 'zhao.d@example.invalid', game: 'Street Fighter 6', seed: 5, points: 1250, verified: true },
+  { name: 'Taylor Brooks', gamertag: 'Echo_Byte', email: 'tay.brooks@example.invalid', game: 'Counter-Strike 2', seed: 6, points: 1100, verified: true },
+  { name: 'Rami Al-Hassan', gamertag: 'Nova_Sniper', email: 'rami@example.invalid', game: 'Valorant', seed: 7, points: 950, verified: true },
+  { name: 'Jordan Mills', gamertag: 'NeonPulse', email: 'jmills@example.invalid', game: 'Tekken 8', seed: 8, points: 800, verified: true },
 ];
 
 function seedIfEmpty() {

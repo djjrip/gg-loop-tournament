@@ -22,28 +22,6 @@ export interface UserProfile {
   }>;
 }
 
-const FOUNDER_PROFILE: UserProfile = {
-  id: 'usr_founder_djjrip',
-  gamertag: 'djjrip',
-  name: 'Jayson Quindao',
-  email: 'jquindao1@icloud.com',
-  role: 'founder',
-  points: 2500,
-  rank: 'Grandmaster (DFW #1 Seed)',
-  badge: 'GG LOOP FOUNDER',
-  registeredGame: 'Valorant',
-  ticketCode: 'GGLOOP-VAL-772910',
-  claimedRewards: [
-    {
-      id: 'rew_heb_25',
-      title: '$25 H-E-B Texas Grocery Card',
-      code: 'HEB-TX-9842-7104',
-      pointsSpent: 2500,
-      claimedAt: '2026-10-18T18:30:00Z',
-    },
-  ],
-};
-
 const GUEST_PROFILE: UserProfile = {
   id: 'guest',
   gamertag: 'Guest Gamer',
@@ -61,7 +39,6 @@ interface AuthContextType {
   isLoggedIn: boolean;
   isFounder: boolean;
   login: (gamertag: string, email: string, game?: string) => void;
-  loginAsFounder: () => void;
   logout: () => void;
   addPoints: (amount: number, reason: string) => void;
   redeemReward: (rewardId: string, title: string, cost: number) => { success: boolean; code?: string; error?: string };
@@ -70,22 +47,27 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile>(FOUNDER_PROFILE);
-  const [mounted, setMounted] = useState(false);
+  const [user, setUser] = useState<UserProfile>(GUEST_PROFILE);
 
   useEffect(() => {
-    setMounted(true);
     try {
       const saved = localStorage.getItem('ggloop_active_user');
       if (saved) {
-        setUser(JSON.parse(saved));
-      } else {
-        // Default to Founder profile on Jayson's machine
-        setUser(FOUNDER_PROFILE);
-        localStorage.setItem('ggloop_active_user', JSON.stringify(FOUNDER_PROFILE));
+        const parsed = JSON.parse(saved) as Partial<UserProfile>;
+        if (parsed && typeof parsed === 'object' && parsed.role !== 'founder' && parsed.role !== 'admin') {
+          setUser({
+            ...GUEST_PROFILE,
+            ...parsed,
+            role: parsed.role === 'player' ? 'player' : 'guest',
+            claimedRewards: Array.isArray(parsed.claimedRewards) ? parsed.claimedRewards : [],
+          });
+          return;
+        }
+        localStorage.removeItem('ggloop_active_user');
       }
-    } catch (e) {
-      setUser(FOUNDER_PROFILE);
+      setUser(GUEST_PROFILE);
+    } catch {
+      setUser(GUEST_PROFILE);
     }
   }, []);
 
@@ -93,20 +75,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(u);
     try {
       localStorage.setItem('ggloop_active_user', JSON.stringify(u));
-    } catch (e) {}
+    } catch {}
   };
 
   const login = (gamertag: string, email: string, game: string = 'Valorant') => {
-    if (email.toLowerCase().includes('jquindao') || gamertag.toLowerCase() === 'djjrip') {
-      saveUser(FOUNDER_PROFILE);
-      return;
-    }
-
     const newUser: UserProfile = {
       id: `usr_${Date.now()}`,
-      gamertag: gamertag.trim(),
-      name: gamertag.trim(),
-      email: email.trim(),
+      gamertag: gamertag.trim().slice(0, 40),
+      name: gamertag.trim().slice(0, 80),
+      email: email.trim().slice(0, 254),
       role: 'player',
       points: 500, // Starter bonus
       rank: 'Silver Division II',
@@ -118,20 +95,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveUser(newUser);
   };
 
-  const loginAsFounder = () => {
-    saveUser(FOUNDER_PROFILE);
-  };
-
   const logout = () => {
-    saveUser(GUEST_PROFILE);
+    setUser(GUEST_PROFILE);
+    try {
+      localStorage.removeItem('ggloop_active_user');
+    } catch {}
   };
 
   const addPoints = (amount: number, reason: string) => {
+    void reason;
     setUser((prev) => {
       const updated = { ...prev, points: prev.points + amount };
       try {
         localStorage.setItem('ggloop_active_user', JSON.stringify(updated));
-      } catch (e) {}
+      } catch {}
       return updated;
     });
   };
@@ -164,9 +141,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isLoggedIn: user.role !== 'guest',
-        isFounder: user.role === 'founder' || user.role === 'admin',
+        // Administrative privileges are enforced strictly server-side (see /admin).
+        isFounder: false,
         login,
-        loginAsFounder,
         logout,
         addPoints,
         redeemReward,

@@ -51,7 +51,7 @@ export default function BroadcastOverlay() {
           <div className="h-4 w-[1px] bg-white/20"></div>
           <div className="flex items-center gap-2">
             <span className="text-red-400 font-bold text-sm">Platform:</span>
-            <span className="text-white font-mono text-sm">ggloop.io</span>
+            <span className="text-white font-mono text-sm">djjrip.github.io</span>
           </div>
         </div>
 
