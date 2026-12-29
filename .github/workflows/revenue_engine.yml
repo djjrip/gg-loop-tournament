@@ -1,9 +1,9 @@
-name: Live Lead Scout (Private Artifact)
+name: Daily Capital & Innovation Scout
 
 on:
-  # Daily schedule intentionally disabled by default. Uncomment to enable:
-  # schedule:
-  #   - cron: '0 13 * * *'
+  schedule:
+    # Runs once daily at 14:00 UTC (8:00 AM CST / Grand Prairie, TX)
+    - cron: '0 14 * * *'
   workflow_dispatch:
     inputs:
       days:
@@ -12,7 +12,7 @@ on:
         default: '14'
         type: string
       dry_run:
-        description: 'Generate sample report without external network requests'
+        description: 'Generate sample brief without external network requests'
         required: false
         default: false
         type: boolean
@@ -21,12 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: lead-scout-${{ github.ref }}
+  group: capital-scout-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   scout:
-    name: Scout HN & GitHub Leads
+    name: Daily Lead & Capital Research
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,20 +38,23 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run lead scout
+      - name: Run Daily Capital & Innovation Scout
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LEAD_WEBHOOK_URL: ${{ secrets.LEAD_WEBHOOK_URL }}
           LEAD_SCOUT_DAYS: ${{ inputs.days || '14' }}
-          LEAD_SCOUT_DRY_RUN: ${{ inputs.dry_run }}
+          LEAD_SCOUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           LEAD_SCOUT_OUT: reports/lead-scout-report.md
+          LEAD_SCOUT_JSON_OUT: reports/lead-scout-leads.json
         run: node scripts/lead-scout.mjs
 
-      - name: Upload lead report artifact
+      - name: Upload daily brief artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: lead-scout-report-${{ github.run_id }}
-          path: reports/lead-scout-report.md
+          name: daily-capital-brief-${{ github.run_id }}
+          path: |
+            reports/lead-scout-report.md
+            reports/lead-scout-leads.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
