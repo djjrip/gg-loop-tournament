@@ -9,17 +9,50 @@
  *   2. GitHub Issues Search API (when GITHUB_TOKEN is set)
  *      - Open Stripe webhook, idempotency, signature, and reconciliation bugs
  *
+ *   3. Remotive remote jobs API (stripe, payments, reconciliation)
+ *   4. Live HTTP 200 health checks for key GG LOOP / DJ J-Rip endpoints
+ *   5. Q1 2027 funding & accelerator deadline countdown
+ *   6. Upstream open-source PR watchlist (graceful fallback on rate limit / auth errors)
+ *
  * Outputs:
  *   - Markdown report (`reports/lead-scout-report.md` + `$GITHUB_STEP_SUMMARY` in Actions)
  *   - Structured JSON (`reports/lead-scout-leads.json`)
+ *   - Optional in-place update of ONE pinned tracking Issue (`GG LOOP — Daily Cash, Deadline & Ops Radar`)
+ *     when `--update-issue` or `UPDATE_RADAR_ISSUE=true` is set (zero daily email spam)
  *   - Optional HTTPS webhook summary POST (ONLY if LEAD_WEBHOOK_URL secret is configured)
  *
  * Usage:
- *   node scripts/lead-scout.mjs [--dry-run] [--days=14] [--out=reports/lead-scout-report.md] [--json-out=reports/lead-scout-leads.json]
+ *   node scripts/lead-scout.mjs [--dry-run] [--days=14] [--update-issue] [--out=reports/lead-scout-report.md] [--json-out=reports/lead-scout-leads.json]
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+
+const RADAR_ISSUE_TITLE = 'GG LOOP — Daily Cash, Deadline & Ops Radar';
+
+const MONITORED_ENDPOINTS = [
+  { name: 'PayGuard Cloud Run', url: 'https://payguard-ops.cloud.run' },
+  { name: 'DJ J-Rip Home', url: 'https://djjrip.github.io/' },
+  { name: 'Payment Ops Hub', url: 'https://djjrip.github.io/payment-ops.html' },
+];
+
+const Q1_2027_DEADLINES = [
+  { name: 'SPC', date: '2027-01-10', label: 'Jan 10, 2027', kind: 'deadline' },
+  { name: 'DEC State of Entrepreneurship Dallas', date: '2027-01-28', label: 'Jan 28, 2027', kind: 'deadline' },
+  { name: 'Solo Founders', date: '2027-01-31', label: 'Jan 31, 2027', kind: 'deadline' },
+  { name: 'TinySeed (opens)', date: '2027-02-01', label: 'Feb 2027', kind: 'window_open' },
+  { name: 'Techstars Founder Catalyst', date: '2027-02-12', label: 'Feb 12, 2027', kind: 'deadline' },
+  { name: 'NTAN', date: '2027-02-18', label: 'Feb 18, 2027', kind: 'deadline' },
+  { name: 'YC Spring 2027', date: '2027-02-22', label: 'Feb 22, 2027', kind: 'deadline' },
+];
+
+const UPSTREAM_PR_WATCHLIST = [
+  { owner: 'qdrant', repo: 'qdrant', number: 11428 },
+  { owner: 'qdrant', repo: 'qdrant', number: 11432 },
+  { owner: 'tursodatabase', repo: 'libsql', number: 2309 },
+  { owner: 'CapSoftware', repo: 'Cap', number: 4646 },
+  { owner: 'vercel', repo: 'next.js', number: 97965 },
+];
 
 const HN_TERMS = [
   'stripe webhook',
@@ -90,7 +123,9 @@ const RETRY_DELAY_MS = 1_200;
 
 function parseArgs(argv) {
   const dryRunEnv = String(process.env.LEAD_SCOUT_DRY_RUN || '').toLowerCase();
+  const updateIssueEnv = String(process.env.UPDATE_RADAR_ISSUE || '').toLowerCase();
   let dryRun = dryRunEnv === 'true' || dryRunEnv === '1';
+  let updateIssue = updateIssueEnv === 'true' || updateIssueEnv === '1';
   let days = Number.parseInt(process.env.LEAD_SCOUT_DAYS || '14', 10);
   let outPath = process.env.LEAD_SCOUT_OUT || 'reports/lead-scout-report.md';
   let jsonOutPath = process.env.LEAD_SCOUT_JSON_OUT || 'reports/lead-scout-leads.json';
@@ -98,6 +133,8 @@ function parseArgs(argv) {
   for (const arg of argv) {
     if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--update-issue') {
+      updateIssue = true;
     } else if (arg.startsWith('--days=')) {
       days = Number.parseInt(arg.slice('--days='.length), 10);
     } else if (arg.startsWith('--out=')) {
@@ -106,7 +143,7 @@ function parseArgs(argv) {
       jsonOutPath = arg.slice('--json-out='.length);
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/lead-scout.mjs [--dry-run] [--days=14] [--out=reports/lead-scout-report.md] [--json-out=reports/lead-scout-leads.json]'
+        'Usage: node scripts/lead-scout.mjs [--dry-run] [--days=14] [--update-issue] [--out=reports/lead-scout-report.md] [--json-out=reports/lead-scout-leads.json]'
       );
       process.exit(0);
     } else {
@@ -118,7 +155,7 @@ function parseArgs(argv) {
     days = 14;
   }
 
-  return { dryRun, days, outPath, jsonOutPath };
+  return { dryRun, updateIssue, days, outPath, jsonOutPath };
 }
 
 function escapeCell(value) {
@@ -200,7 +237,7 @@ async function fetchJsonWithRetry(url, headers = {}, retries = 1) {
     try {
       const res = await fetch(url, {
         headers: {
-          'User-Agent': 'gg-loop-capital-scout/2.1 (+https://github.com/djjrip/gg-loop-tournament)',
+          'User-Agent': 'gg-loop-capital-scout/2.2 (+https://github.com/djjrip/gg-loop-tournament)',
           Accept: 'application/json',
           ...headers,
         },
@@ -367,6 +404,261 @@ async function fetchRemotiveJobs(days) {
   return { items: Array.from(byUrl.values()).slice(0, 10), errors };
 }
 
+async function checkEndpoints() {
+  const items = [];
+  const errors = [];
+
+  for (const ep of MONITORED_ENDPOINTS) {
+    const start = Date.now();
+    let status = 0;
+    let error = '';
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const res = await fetch(ep.url, {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'gg-loop-capital-scout/2.2 (+https://github.com/djjrip/gg-loop-tournament)',
+          },
+          signal: controller.signal,
+        });
+        status = res.status;
+        error = '';
+        await res.body?.cancel?.().catch(() => {});
+        if (status >= 500 && attempt === 0) {
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+        break;
+      } catch (err) {
+        status = 0;
+        error = err?.message || String(err);
+        if (attempt === 0) {
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const latencyMs = Date.now() - start;
+    const ok = status === 200;
+    if (!ok) {
+      errors.push(`Endpoint alert: ${ep.name} (${ep.url}) returned ${status ? `HTTP ${status}` : `ERROR (${error})`}`);
+    }
+    items.push({ name: ep.name, url: ep.url, status, ok, latencyMs, error });
+  }
+
+  return {
+    items,
+    errors,
+    downCount: items.filter((i) => !i.ok).length,
+  };
+}
+
+function computeDeadlineCountdown(now = new Date()) {
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Q1_2027_DEADLINES.map((item) => {
+    const [y, m, d] = item.date.split('-').map((n) => Number.parseInt(n, 10));
+    const targetUtc = Date.UTC(y, m - 1, d);
+    const daysLeft = Math.round((targetUtc - todayUtc) / 86_400_000);
+    let status;
+    let countdownText;
+    if (item.kind === 'window_open') {
+      if (daysLeft > 0) {
+        status = daysLeft <= 14 ? 'OPENS SOON' : 'UPCOMING';
+        countdownText = `Opens in ${daysLeft}d`;
+      } else {
+        status = 'WINDOW OPEN';
+        countdownText = `Opened ${Math.abs(daysLeft)}d ago`;
+      }
+    } else if (daysLeft < 0) {
+      status = 'PASSED';
+      countdownText = `${Math.abs(daysLeft)}d ago`;
+    } else if (daysLeft === 0) {
+      status = 'DUE TODAY';
+      countdownText = 'TODAY';
+    } else {
+      status = daysLeft <= 7 ? 'URGENT' : (daysLeft <= 21 ? 'SOON' : 'UPCOMING');
+      countdownText = `${daysLeft}d left`;
+    }
+    return {
+      ...item,
+      daysLeft,
+      countdownText,
+      status,
+    };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+async function fetchUpstreamPrWatchlist(token) {
+  const items = [];
+  const errors = [];
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let rateLimited = false;
+  for (const pr of UPSTREAM_PR_WATCHLIST) {
+    const ref = `${pr.owner}/${pr.repo}#${pr.number}`;
+    const fallbackUrl = `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`;
+    if (rateLimited) {
+      items.push({
+        ref,
+        url: fallbackUrl,
+        status: 'UNAVAILABLE',
+        state: 'unavailable',
+        merged: false,
+        mergedAt: '',
+        comments: null,
+        reviewComments: null,
+        totalComments: null,
+        updatedAt: '',
+        title: '',
+        error: 'Skipped after GitHub API rate limit',
+      });
+      continue;
+    }
+
+    const apiUrl = `https://api.github.com/repos/${pr.owner}/${pr.repo}/pulls/${pr.number}`;
+    try {
+      const data = await fetchJsonWithRetry(apiUrl, headers, 1);
+      const merged = Boolean(data.merged);
+      let status = 'OPEN';
+      if (merged) status = 'MERGED';
+      else if (data.state === 'closed') status = 'CLOSED';
+      else if (data.draft) status = 'OPEN (draft)';
+      const issueComments = Number(data.comments || 0);
+      const reviewComments = Number(data.review_comments || 0);
+      items.push({
+        ref,
+        url: safeUrl(data.html_url) || fallbackUrl,
+        status,
+        state: String(data.state || 'unknown'),
+        merged,
+        mergedAt: String(data.merged_at || ''),
+        comments: issueComments,
+        reviewComments,
+        totalComments: issueComments + reviewComments,
+        updatedAt: String(data.updated_at || ''),
+        title: escapeCell(data.title || ''),
+        error: '',
+      });
+    } catch (err) {
+      const msg = err?.message || String(err);
+      if (/HTTP 403/i.test(msg) && /rate limit/i.test(msg)) {
+        rateLimited = true;
+      }
+      errors.push(`Upstream PR ${ref} unavailable: ${msg}`);
+      items.push({
+        ref,
+        url: fallbackUrl,
+        status: 'UNAVAILABLE',
+        state: 'unavailable',
+        merged: false,
+        mergedAt: '',
+        comments: null,
+        reviewComments: null,
+        totalComments: null,
+        updatedAt: '',
+        title: '',
+        error: msg,
+      });
+    }
+    await sleep(150);
+  }
+
+  return { items, errors };
+}
+
+async function githubRequestJson(url, token, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: options.method || 'GET',
+      headers: {
+        'User-Agent': 'gg-loop-capital-scout/2.2 (+https://github.com/djjrip/gg-loop-tournament)',
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        Authorization: `Bearer ${token}`,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status} ${res.statusText}${text ? `: ${text.slice(0, 160)}` : ''}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function upsertRadarIssue({ repoSlug, token, title, body }) {
+  if (!token) {
+    return { updated: false, created: false, skippedReason: 'GITHUB_TOKEN not set; skipped radar issue update.' };
+  }
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repoSlug)) {
+    return { updated: false, created: false, error: `Invalid GITHUB_REPOSITORY: ${repoSlug}` };
+  }
+
+  const maxBodyLen = 60_000;
+  const safeBody =
+    body.length > maxBodyLen
+      ? `${body.slice(0, maxBodyLen)}\n\n_Report truncated to stay within GitHub issue body size limit._\n`
+      : body;
+
+  const matches = [];
+  for (let page = 1; page <= 5; page++) {
+    const listUrl = `https://api.github.com/repos/${repoSlug}/issues?state=open&per_page=100&page=${page}`;
+    const pageItems = await githubRequestJson(listUrl, token);
+    if (!Array.isArray(pageItems)) break;
+    for (const issue of pageItems) {
+      if (!issue.pull_request && issue.title === title) {
+        matches.push(issue);
+      }
+    }
+    if (pageItems.length < 100) break;
+  }
+
+  matches.sort((a, b) => a.number - b.number);
+  const existing = matches[0];
+
+  if (existing) {
+    const updated = await githubRequestJson(`https://api.github.com/repos/${repoSlug}/issues/${existing.number}`, token, {
+      method: 'PATCH',
+      body: { body: safeBody },
+    });
+    return {
+      updated: true,
+      created: false,
+      number: existing.number,
+      url: safeUrl(updated.html_url || existing.html_url),
+    };
+  }
+
+  const created = await githubRequestJson(`https://api.github.com/repos/${repoSlug}/issues`, token, {
+    method: 'POST',
+    body: { title, body: safeBody },
+  });
+  return {
+    updated: false,
+    created: true,
+    number: created.number,
+    url: safeUrl(created.html_url),
+  };
+}
+
 function buildCapitalInsights(hnItems, githubItems) {
   const actionable = [...githubItems, ...hnItems]
     .filter((i) => !i.competitor && i.relevant && i.score >= 25)
@@ -464,24 +756,108 @@ function buildDryRunFixtures(nowIso) {
       ],
       errors: [],
     },
+    endpoints: {
+      items: MONITORED_ENDPOINTS.map((ep) => ({
+        name: ep.name,
+        url: ep.url,
+        status: 200,
+        ok: true,
+        latencyMs: 42,
+        error: '',
+      })),
+      errors: [],
+      downCount: 0,
+    },
+    prs: {
+      items: UPSTREAM_PR_WATCHLIST.map((pr, idx) => ({
+        ref: `${pr.owner}/${pr.repo}#${pr.number}`,
+        url: `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`,
+        status: 'OPEN',
+        state: 'open',
+        merged: false,
+        mergedAt: '',
+        comments: idx % 2,
+        reviewComments: 0,
+        totalComments: idx % 2,
+        updatedAt: nowIso,
+        title: `[SAMPLE] Watchlist PR #${pr.number}`,
+        error: '',
+      })),
+      errors: [],
+    },
   };
 }
 
-function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights }) {
+function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, endpoints, deadlines, prs, insights }) {
   const lines = [];
-  lines.push('# GG LOOP Daily Capital, Lead & Innovation Brief');
+  const endpointsUp = endpoints.items.filter((i) => i.ok).length;
+  const prsLoaded = prs.items.filter((i) => i.state !== 'unavailable').length;
+  const prsOpen = prs.items.filter((i) => i.state === 'open').length;
+  const prsMerged = prs.items.filter((i) => i.merged).length;
+  const nextDeadline = deadlines.find((d) => d.kind === 'deadline' && d.daysLeft >= 0);
+  const nextDeadlineLabel = nextDeadline
+    ? `${nextDeadline.name} (${nextDeadline.label}, ${nextDeadline.countdownText})`
+    : 'All Q1 2027 tracked deadlines passed';
+
+  lines.push('# GG LOOP — Daily Cash, Deadline & Ops Radar');
   lines.push('');
   lines.push(`- **Generated:** ${generatedAt}`);
   lines.push(`- **Lookback window:** Last ${days} days`);
-  lines.push(`- **Mode:** ${dryRun ? 'DRY RUN (sample fixtures — zero network calls)' : 'Live automated cloud scan (private artifact + step summary)'}`);
+  lines.push(`- **Mode:** ${dryRun ? 'DRY RUN (sample fixtures — zero network calls)' : 'Live automated cloud scan (Actions Summary + Artifact + single pinned tracking Issue)'}`);
+  lines.push(`- **Live endpoints:** **${endpointsUp}/${endpoints.items.length} UP (HTTP 200)**`);
+  lines.push(`- **Next deadline:** **${nextDeadlineLabel}**`);
+  lines.push(`- **Upstream PRs:** **${prsLoaded}/${prs.items.length} loaded** (open=${prsOpen}, merged=${prsMerged})`);
   lines.push(`- **High-precision leads:** **${insights.actionable.length}** (GitHub=${github.items.filter((i) => !i.competitor).length}, HN=${hn.items.filter((i) => !i.competitor).length})`);
   lines.push(`- **Fresh remote payments/Stripe jobs:** **${jobs.items.length}**`);
   lines.push(`- **Competitors filtered out (` + 'DO NOT COLD-PITCH' + `):** ${insights.competitors.length}`);
   lines.push('');
-  lines.push('> Strictly private output (GitHub Actions Summary + Artifact). Public unauthenticated channels like `ntfy.sh` are disabled.');
+
+  if (endpoints.downCount > 0) {
+    lines.push('> [!CAUTION]');
+    lines.push(`> **ENDPOINT ALERT:** ${endpoints.downCount}/${endpoints.items.length} monitored endpoint(s) did not return HTTP 200!`);
+    for (const ep of endpoints.items.filter((i) => !i.ok)) {
+      const detail = ep.status ? `HTTP ${ep.status}` : `ERROR (${escapeCell(ep.error)})`;
+      lines.push(`> - **${ep.name}** (${ep.url}) -> \`${detail}\``);
+    }
+    lines.push('');
+  }
+
+  lines.push('> Updated in place once daily (14:00 UTC / 8:00 AM CST) — zero daily email spam. Public unauthenticated channels like `ntfy.sh` are disabled.');
   lines.push('');
 
-  lines.push('## 1. Top 5 High-Signal Opportunities Right Now');
+  lines.push('## 1. Live Endpoint Health');
+  lines.push('');
+  lines.push('| Service | URL | Status | HTTP | Latency |');
+  lines.push('| --- | --- | --- | ---: | ---: |');
+  for (const ep of endpoints.items) {
+    const statusLabel = ep.ok ? 'UP' : `ALERT (${ep.status ? 'NON-200' : 'ERR'})`;
+    const httpCol = ep.status ? String(ep.status) : `ERR: ${escapeCell(ep.error)}`;
+    lines.push(`| ${ep.name} | ${ep.url} | **${statusLabel}** | \`${httpCol}\` | ${ep.latencyMs}ms |`);
+  }
+  lines.push('');
+
+  lines.push('## 2. Q1 2027 Funding & Accelerator Deadline Countdown');
+  lines.push('');
+  lines.push('| Target Date | Program / Event | Countdown | Status |');
+  lines.push('| --- | --- | ---: | --- |');
+  for (const d of deadlines) {
+    lines.push(`| ${d.label} | **${d.name}** | ${d.countdownText} | \`${d.status}\` |`);
+  }
+  lines.push('');
+
+  lines.push('## 3. Upstream Open-Source PR Watchlist');
+  lines.push('');
+  lines.push('| PR | State | Comments (issue / review) | Updated | Title |');
+  lines.push('| --- | --- | ---: | --- | --- |');
+  for (const pr of prs.items) {
+    const commentsCol = pr.totalComments === null ? 'n/a' : `${pr.totalComments} (${pr.comments} / ${pr.reviewComments})`;
+    const updatedCol = pr.updatedAt ? pr.updatedAt.slice(0, 10) : 'n/a';
+    const titleCol = pr.title || (pr.error ? `_${escapeCell(pr.error)}_` : 'n/a');
+    lines.push(`| [${pr.ref}](${pr.url}) | \`${pr.status}\` | ${commentsCol} | ${updatedCol} | ${titleCol} |`);
+  }
+  lines.push('');
+
+  lines.push('## 4. Top 5 High-Signal Opportunities Right Now');
   lines.push('');
   if (insights.topLeads.length === 0) {
     lines.push('_No high-scoring leads found in this window — expand lookback days or check Diagnostics._');
@@ -503,7 +879,7 @@ function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights 
   }
   lines.push('');
 
-  lines.push('## 2. Capital & Innovation Radar (What the Market Is Screaming For)');
+  lines.push('## 5. Capital & Innovation Radar (What the Market Is Screaming For)');
   lines.push('');
   if (insights.rankedHypotheses.length === 0) {
     lines.push('_Not enough matching pain signals in this window to rank hypotheses._');
@@ -516,7 +892,7 @@ function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights 
   }
   lines.push('');
 
-  lines.push('## 3. Fresh Remote Stripe / Payments / Reconciliation Jobs (Remotive)');
+  lines.push('## 6. Fresh Remote Stripe / Payments / Reconciliation Jobs (Remotive)');
   lines.push('');
   if (jobs.items.length === 0) {
     lines.push('_No matching remote jobs posted in window._');
@@ -529,7 +905,7 @@ function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights 
   }
   lines.push('');
 
-  lines.push('## 4. GitHub Open Issue Matches (Strict Financial Filter)');
+  lines.push('## 7. GitHub Open Issue Matches (Strict Financial Filter)');
   lines.push('');
   if (github.skippedReason) {
     lines.push(`_${github.skippedReason}_`);
@@ -546,7 +922,7 @@ function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights 
   }
   lines.push('');
 
-  lines.push('## 5. Hacker News Matches (Top 25, Strict Financial Filter)');
+  lines.push('## 8. Hacker News Matches (Top 25, Strict Financial Filter)');
   lines.push('');
   if (hn.items.length === 0) {
     lines.push('_No matching Hacker News posts or comments found in window._');
@@ -563,8 +939,8 @@ function renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights 
   }
   lines.push('');
 
-  const allErrors = [...hn.errors, ...github.errors, ...jobs.errors];
-  lines.push('## 6. Diagnostics (Always-Green Fault Tolerance)');
+  const allErrors = [...endpoints.errors, ...prs.errors, ...hn.errors, ...github.errors, ...jobs.errors];
+  lines.push('## 9. Diagnostics (Always-Green Fault Tolerance)');
   lines.push('');
   if (allErrors.length === 0) {
     lines.push('- All configured sources completed cleanly.');
@@ -612,33 +988,40 @@ async function notifyWebhookIfConfigured(webhookUrl, summary) {
 }
 
 async function main() {
-  const { dryRun, days, outPath, jsonOutPath } = parseArgs(process.argv.slice(2));
+  const { dryRun, updateIssue, days, outPath, jsonOutPath } = parseArgs(process.argv.slice(2));
   const now = new Date();
   const generatedAt = now.toISOString();
   const sinceMs = now.getTime() - days * 86_400_000;
   const sinceUnix = Math.floor(sinceMs / 1000);
   const sinceDateIso = new Date(sinceMs).toISOString().slice(0, 10);
+  const token = process.env.GITHUB_TOKEN || '';
+  const deadlines = computeDeadlineCountdown(now);
 
   let hn;
   let github;
   let jobs;
+  let endpoints;
+  let prs;
   if (dryRun) {
     console.log(`[lead-scout] Dry run mode enabled (window=${days}d). Skipping network calls.`);
-    ({ hn, github, jobs } = buildDryRunFixtures(generatedAt));
+    ({ hn, github, jobs, endpoints, prs } = buildDryRunFixtures(generatedAt));
   } else {
-    console.log(`[lead-scout] Scanning HN, GitHub & Remotive since ${sinceDateIso} (${days}d window)...`);
+    console.log(`[lead-scout] Scanning endpoints, upstream PRs, HN, GitHub & Remotive since ${sinceDateIso} (${days}d window)...`);
+    endpoints = await checkEndpoints();
+    prs = await fetchUpstreamPrWatchlist(token);
     hn = await fetchHnLeads(sinceUnix);
-    github = await fetchGitHubIssueLeads(sinceDateIso, process.env.GITHUB_TOKEN || '');
+    github = await fetchGitHubIssueLeads(sinceDateIso, token);
     jobs = await fetchRemotiveJobs(days);
   }
 
   const insights = buildCapitalInsights(hn.items, github.items);
-  const markdown = renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, insights });
+  const markdown = renderMarkdown({ generatedAt, days, dryRun, hn, github, jobs, endpoints, deadlines, prs, insights });
 
   const resolvedOut = path.resolve(outPath);
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
   fs.writeFileSync(resolvedOut, markdown, 'utf8');
 
+  const allDiagnostics = [...endpoints.errors, ...prs.errors, ...hn.errors, ...github.errors, ...jobs.errors];
   const resolvedJson = path.resolve(jsonOutPath);
   fs.mkdirSync(path.dirname(resolvedJson), { recursive: true });
   fs.writeFileSync(
@@ -649,16 +1032,22 @@ async function main() {
         days,
         dryRun,
         counts: {
+          endpointsUp: endpoints.items.filter((i) => i.ok).length,
+          endpointsDown: endpoints.downCount,
+          prsLoaded: prs.items.filter((i) => i.state !== 'unavailable').length,
           hnTotal: hn.items.length,
           githubTotal: github.items.length,
           jobsTotal: jobs.items.length,
           actionable: insights.actionable.length,
           competitorsFiltered: insights.competitors.length,
         },
+        endpoints: endpoints.items,
+        deadlines,
+        upstreamPrs: prs.items,
         hypotheses: insights.rankedHypotheses,
         topLeads: insights.topLeads,
         jobs: jobs.items,
-        diagnostics: [...hn.errors, ...github.errors, ...jobs.errors],
+        diagnostics: allDiagnostics,
       },
       null,
       2
@@ -676,8 +1065,29 @@ async function main() {
     }
   }
 
+  if (updateIssue && !dryRun) {
+    const repoSlug = process.env.GITHUB_REPOSITORY || 'djjrip/gg-loop-tournament';
+    try {
+      const issueRes = await upsertRadarIssue({
+        repoSlug,
+        token,
+        title: RADAR_ISSUE_TITLE,
+        body: markdown,
+      });
+      if (issueRes.created || issueRes.updated) {
+        console.log(
+          `[lead-scout] Radar issue ${issueRes.created ? 'created' : 'updated'}: #${issueRes.number} (${issueRes.url})`
+        );
+      } else {
+        console.warn(`[lead-scout] Radar issue skipped: ${issueRes.skippedReason || issueRes.error || 'unknown'}`);
+      }
+    } catch (err) {
+      console.warn(`[lead-scout] Non-fatal radar issue update error: ${err?.message || err}`);
+    }
+  }
+
   console.log(
-    `[lead-scout] Done. actionable=${insights.actionable.length}, jobs=${jobs.items.length}, competitors=${insights.competitors.length}, hn=${hn.items.length}, github=${github.items.length}, errors=${hn.errors.length + github.errors.length + jobs.errors.length}.`
+    `[lead-scout] Done. endpointsUp=${endpoints.items.filter((i) => i.ok).length}/${endpoints.items.length}, prsLoaded=${prs.items.filter((i) => i.state !== 'unavailable').length}/${prs.items.length}, actionable=${insights.actionable.length}, jobs=${jobs.items.length}, competitors=${insights.competitors.length}, hn=${hn.items.length}, github=${github.items.length}, errors=${allDiagnostics.length}.`
   );
 
   if (!dryRun && process.env.LEAD_WEBHOOK_URL) {
@@ -685,11 +1095,12 @@ async function main() {
       source: 'gg-loop-tournament/capital-innovation-scout',
       generatedAt,
       days,
+      endpointsDown: endpoints.downCount,
       actionableCount: insights.actionable.length,
       jobsCount: jobs.items.length,
       topHypothesis: insights.rankedHypotheses[0]?.label || null,
       topLeadUrl: insights.topLeads[0]?.url || null,
-      errors: hn.errors.length + github.errors.length + jobs.errors.length,
+      errors: allDiagnostics.length,
     };
     const result = await notifyWebhookIfConfigured(process.env.LEAD_WEBHOOK_URL, summary);
     console.log(`[lead-scout] Webhook notification: sent=${result.sent} (${result.reason})`);

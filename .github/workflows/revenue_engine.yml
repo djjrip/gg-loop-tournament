@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: capital-scout-${{ github.ref }}
@@ -41,6 +42,8 @@ jobs:
       - name: Run Daily Capital & Innovation Scout
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          UPDATE_RADAR_ISSUE: 'true'
           LEAD_WEBHOOK_URL: ${{ secrets.LEAD_WEBHOOK_URL }}
           LEAD_SCOUT_DAYS: ${{ inputs.days || '14' }}
           LEAD_SCOUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
